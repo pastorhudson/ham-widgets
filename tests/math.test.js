@@ -72,5 +72,110 @@ near('QWT SWR', swrZ(56.25, 0), 1.125, 0.0005);
   const Z1 = M.cdiv(M.cx(1), M.cx(G, Bt));
   near('high-R L-net real part', Z1.re, 50, 1e-9);
 })();
+
+// Exercise production widget controls and rendered formulas, not copies of the
+// equations. Minimal DOM shim keeps these tests dependency-free.
+class Element {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.attrs = {}; this.style = {};
+    this.classList = { add() {} }; this.events = {}; this.value = ''; this._text = '';
+  }
+  appendChild(child) { this.children.push(child); return child; }
+  get firstChild() { return this.children[0]; }
+  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(k, f) { this.events[k] = f; }
+  set textContent(t) { this._text = String(t); this.children = []; }
+  get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
+}
+document.createElement = t => new Element(t);
+document.createElementNS = (_, t) => new Element(t);
+document.createDocumentFragment = () => new Element('fragment');
+document.createTextNode = t => { const e = new Element('#text'); e.textContent = t; return e; };
+
+function assertCase(name, ok, detail = '') {
+  if (!ok) fails++;
+  console.log((ok ? 'ok   ' : 'FAIL ') + name + (detail ? ': ' + detail : ''));
+}
+function render(widget, cfg = {}) {
+  const root = new Element('div');
+  root.setAttribute('data-widget', widget);
+  root.setAttribute('data-config', JSON.stringify(cfg));
+  window.HamWidgets.init({ querySelectorAll: () => [root] });
+  function flatten(e) { return [e].concat(...e.children.map(flatten)); }
+  const all = () => flatten(root);
+  const box = label => all().find(e => e.tag === 'input' && e.attrs.type === 'number' &&
+    e.attrs['aria-label'].startsWith(label));
+  const set = (label, value) => {
+    const e = box(label); e.value = String(value); e.events.input();
+  };
+  const read = label => {
+    const dt = all().find(e => e.tag === 'div' && e.children[0]?.tag === 'dt' &&
+      e.children[0].textContent === label);
+    if (!dt) throw new Error('Missing readout: ' + label);
+    return dt.children[1].textContent;
+  };
+  const click = label => all().find(e => e.tag === 'button' && e.textContent === label).events.click();
+  return { root, box, set, read, click };
+}
+
+{
+  // 0.9 dB is within the revised 20:1 SWR range.
+  const w = render('swr');
+  w.set('Return loss', 0.9);
+  near('return loss 0.9 dB synchronizes SWR', +w.box('SWR').value, 19.319243, 0.000001);
+  assertCase('S11 matches selected return loss', w.read('S11 log magnitude') === '−0.90 dB');
+  w.set('SWR', 1.001);
+  near('SWR 1.001 retains return loss', +w.box('Return loss').value, 66.025, 0.002);
+  assertCase('1.001 is not called a perfect match', !w.root.textContent.includes('A perfect match reflects nothing'));
+  w.click('1:1');
+  assertCase('perfect match return loss infinity', w.box('Return loss').placeholder === '∞');
+}
+{
+  const w = render('qwt', { load: 500 });
+  w.click('Ideal √(50 × ZL)');
+  near('QWT ideal slider accommodates 500 ohm load', +w.box('Line impedance').value, 158.11, 0.001);
+  near('QWT ideal input', parseFloat(w.read('Zin with this line')), 50, 0.01);
+  w.set('Line impedance', 150);
+  near('QWT 150 ohm line with 500 ohm load', parseFloat(w.read('Zin with this line')), 45, 0.001);
+}
+{
+  const w = render('coax', { length: 0, loss: 3 });
+  near('zero-length line resets loss control', +w.box('One-way loss').value, 0, 0);
+  assertCase('zero-length line keeps load impedance', w.read('Input Z (shack)') === '25 + j0 Ω');
+  assertCase('no false loss claim for zero-length line', !w.root.textContent.includes('Loss makes the shack SWR'));
+  w.set('Electrical length', 0.125);
+  w.set('One-way loss', 3);
+  assertCase('lossy line transforms correctly', w.read('Input Z (shack)') === '47.28 + j16.25 Ω');
+}
+{
+  const w = render('length', { band: '40m' });
+  near('40m default resonance in selected band', +w.box('Measured resonance').value, 7.15, 0.001);
+  near('40m readout uses visible values', parseFloat(w.read('Estimated Lnew')), 5.1 * 7.15 / 7.074, 0.0005);
+  const out = render('explorer', { r: 900, x: 250 });
+  near('shortcode resistance clamps in UI', +out.box('Resistance R').value, 500, 0);
+  assertCase('shortcode resistance clamps in calculation', out.read('Normalized z') === '10 + j5');
+}
+{
+  const w = render('match', { mode: 'lnet', r: 1, x: 200, freq: 54 });
+  const c1 = parseFloat(w.read('Step 1').match(/capacitor ([0-9.]+)/)[1]) * 1e-12;
+  const c2 = parseFloat(w.read('Step 2').match(/capacitor ([0-9.]+)/)[1]) * 1e-12;
+  const omega = 2 * Math.PI * 54e6;
+  const ym = M.cdiv(M.cx(1), M.cx(1, 200 - 1 / (omega * c1)));
+  const zin = M.cdiv(M.cx(1), M.cx(ym.re, ym.im + omega * c2));
+  near('rounded high-Q component values still match', swrZ(zin.re, zin.im), 1, 0.005);
+  assertCase('matching labels ideal unrounded result', w.root.textContent.includes('ideal unrounded result'));
+}
+{
+  const w = render('sweep');
+  assertCase('sweep formula uses higher precision and approximate equality',
+    w.root.textContent.includes('14.292') && w.root.textContent.includes('14.088') && w.root.textContent.includes('≈'));
+  const nearMatch = render('explorer', { r: 50, x: 0.2 });
+  assertCase('nonzero X not exact match', !nearMatch.root.textContent.includes('Matched: R = 50'));
+  const reactive = render('explorer', { r: 0, x: 0.2 });
+  assertCase('pure reactance not short circuit', reactive.root.textContent.includes('Purely reactive load'));
+}
+
 console.log(fails ? fails + ' FAILED' : 'all passed');
 process.exit(fails ? 1 : 0);
