@@ -142,7 +142,8 @@ function render(widget, cfg = {}) {
 }
 {
   const w = render('coax', { length: 0, loss: 3 });
-  near('zero-length line resets loss control', +w.box('One-way loss').value, 0, 0);
+  near('zero-length line keeps the reader\'s loss setting', +w.box('One-way loss').value, 3, 0);
+  assertCase('zero-length line says the loss has no effect yet', w.root.textContent.includes('has no effect yet'));
   assertCase('zero-length line keeps load impedance', w.read('Input Z (shack)') === '25 + j0 Ω');
   assertCase('no false loss claim for zero-length line', !w.root.textContent.includes('Loss makes the shack SWR'));
   w.set('Electrical length', 0.125);
@@ -176,6 +177,139 @@ function render(widget, cfg = {}) {
   const reactive = render('explorer', { r: 0, x: 0.2 });
   assertCase('pure reactance not short circuit', reactive.root.textContent.includes('Purely reactive load'));
 }
+
+// Recheck, Dec 22: loss returns when the line gets length again; NanoVNA display conventions.
+{
+  const w = render('coax', { length: 0, loss: 3 });
+  w.set('Electrical length', 0.125);
+  assertCase('loss applies again once the line has length', w.read('Input Z (shack)') === '47.28 + j16.25 Ω');
+  const short = render('coax', { r: 0, x: 0, length: 0.25 });
+  assertCase('short circuit through a quarter wave reads as open', short.read('Input Z (shack)') === '∞ Ω' && short.read('SWR at shack') === '∞:1');
+  assertCase('no NaN for a short through the line', !/NaN/.test(short.root.textContent));
+}
+{
+  // NanoVNA-D shows SWR above 199:1 (|Γ| > 0.99) as infinity.
+  const w = render('explorer', { r: 0.5, x: 50 });
+  assertCase('explorer flags NanoVNA-D infinity above 199:1', w.read('SWR').includes('∞ on NanoVNA-D'));
+  const ok = render('explorer', { r: 25, x: 0 });
+  assertCase('no NanoVNA-D flag at 2:1', ok.read('SWR') === '2.00:1');
+}
+{
+  // NanoVNA R + L/C marker: L = X/ω for X >= 0, C = -1/(ωX) for X < 0 (same as firmware plot.c).
+  const w = render('match', { mode: 'series', r: 50, x: 30, freq: 14.074 });
+  assertCase('NanoVNA marker shows 0.339 µH for +j30 at 14.074 MHz', /^50 Ω, 0\.339\d* µH$/.test(w.read('Load on a NanoVNA R + L/C marker')));
+  const c = render('match', { mode: 'series', r: 50, x: -40, freq: 14.074 });
+  assertCase('NanoVNA marker shows about 283 pF for -j40 at 14.074 MHz', /^50 Ω, 282\.7\d* pF$/.test(c.read('Load on a NanoVNA R + L/C marker')));
+  const s = render('swr', { swr: 2 });
+  assertCase('SWR widget explains NanoVNA Saver return loss sign', s.root.textContent.includes('NanoVNA Saver labels the same number'));
+}
+
+// ===== Independent recheck (Dec 22) =====
+// Each widget's displayed numbers against independent formulas, including edge cases.
+const cadd = (a, b) => M.cx(a.re + b.re, a.im + b.im);
+M.cadd = cadd;
+let checks = 0;
+function expect(name, ok, detail) { checks++; if (!ok) { fails++; console.log('FAIL ' + name + ' ' + (detail || '')); } }
+const C = M.cx;
+// 1. explorer readouts vs independent formulas on a grid including edges
+for (const R of [0, 0.5, 1, 12.5, 25, 49.5, 50, 50.5, 75, 100, 250, 500]) for (const X of [-250, -30, -0.5, 0, 0.5, 25, 250]) {
+  const w = render('explorer', { r: R, x: X });
+  const num = (R - 50) ** 2 + X * X, den = (R + 50) ** 2 + X * X;
+  const m = Math.sqrt(num / den);
+  const swr = m >= 0.9999999 ? Infinity : (1 + m) / (1 - m);
+  const got = w.read('SWR');
+  const want = isFinite(swr) ? swr.toFixed(2) + ':1' : '∞:1';
+  expect(`explorer SWR R=${R} X=${X}`, got.startsWith(want), got + ' vs ' + want);
+  const rl = w.read('Return loss');
+  const wantRl = m > 0 ? (-20 * Math.log10(m)) : Infinity;
+  expect(`explorer RL R=${R} X=${X}`, isFinite(wantRl) ? Math.abs(parseFloat(rl.replace('−','-')) - wantRl) < 0.006 : rl.startsWith('∞'), rl);
+  expect(`explorer no NaN R=${R} X=${X}`, !/NaN|undefined/.test(w.root.textContent));
+}
+// 2. coax: rotation model vs textbook lossy-line formula Zin = Z0 (ZL + Z0 tanh(γl)) / (Z0 + ZL tanh(γl))
+function ctanh(z) { // tanh of complex
+  const e2 = M.cpolar(Math.exp(2 * z.re), 2 * z.im);
+  return M.cdiv(M.cx(e2.re - 1, e2.im), M.cx(e2.re + 1, e2.im));
+}
+for (const [R, X] of [[25, 0], [100, 0], [200, 0], [50, -30], [36, -30], [10, 80], [300, -150]]) for (const len of [0.01, 0.125, 0.2, 0.25, 0.3333, 0.5, 0.77, 1]) for (const A of [0, 0.5, 3, 10]) {
+  const w = render('coax', { r: R, x: X, length: len, loss: A });
+  const alphaL = A / (20 * Math.log10(Math.E)); // nepers one way
+  const gl = M.cx(alphaL, 2 * Math.PI * len);
+  const t = ctanh(gl);
+  const ZL = M.cx(R, X);
+  const Zin = M.cmul(M.cx(50), M.cdiv(M.cadd(ZL, M.cmul(M.cx(50), t)), M.cadd(M.cx(50), M.cmul(ZL, t))));
+  const txt = w.read('Input Z (shack)').replace(/−/g, '-').replace(' Ω', '');
+  const mm = txt.match(/^(-?[\d.]+) ([+-]) j([\d.]+)$/);
+  if (!mm) { expect(`coax parse ${R},${X},${len},${A}`, false, txt); continue; }
+  const re = +mm[1], im = (mm[2] === '-' ? -1 : 1) * +mm[3];
+  expect(`coax Zin R=${R} X=${X} l=${len} A=${A}`, Math.abs(re - Zin.re) < 0.006 * Math.max(1, Math.abs(Zin.re)) && Math.abs(im - Zin.im) < 0.006 * Math.max(1, Math.abs(Zin.im)), txt + ' vs ' + Zin.re.toFixed(3) + ',' + Zin.im.toFixed(3));
+}
+// 3. matching: parse displayed parts and rebuild the network (series mode and L-network, both sides of 50)
+function parsePart(t) {
+  const m = t.match(/(inductor|capacitor) ([0-9.e+-]+) (nH|µH|pF|µF)/);
+  if (!m) return null;
+  const k = { nH: 1e-9, 'µH': 1e-6, pF: 1e-12, 'µF': 1e-6 }[m[3]];
+  return { kind: m[1], v: +m[2] * k };
+}
+for (const f of [1.8, 7.074, 14.074, 54]) for (const [R, X] of [[1, 0], [1, 200], [10, -150], [25, 0], [49.5, 30], [50, -30], [50, 40], [50.5, -10], [75, 25], [150, 40], [300, -200], [300, 200]]) {
+  const w0 = 2 * Math.PI * f * 1e6;
+  const ser = render('match', { mode: 'series', r: R, x: X, freq: f });
+  const p = parsePart(ser.read('Step 1'));
+  let Z = M.cx(R, X);
+  if (p) Z = M.cadd(Z, M.cx(0, p.kind === 'inductor' ? w0 * p.v : -1 / (w0 * p.v)));
+  expect(`series cancel f=${f} R=${R} X=${X}`, Math.abs(Z.im) < 0.01 * Math.max(1, Math.abs(X)) && Math.abs(Z.re - R) < 1e-9, JSON.stringify(Z));
+  const ln = render('match', { mode: 'lnet', r: R, x: X, freq: f });
+  const a = parsePart(ln.read('Step 1')), b = parsePart(ln.read('Step 2'));
+  let Zr = M.cx(R, X);
+  const s1 = ln.read('Step 1');
+  const addSeries = (Z, q) => q ? M.cadd(Z, M.cx(0, q.kind === 'inductor' ? w0 * q.v : -1 / (w0 * q.v))) : Z;
+  const addShunt = (Z, q) => { if (!q) return Z; const Y = M.cdiv(M.cx(1), Z); const B = q.kind === 'capacitor' ? w0 * q.v : -1 / (w0 * q.v); return M.cdiv(M.cx(1), M.cx(Y.re, Y.im + B)); };
+  if (R === 50) Zr = addSeries(Zr, a);
+  else if (s1.startsWith('Series')) Zr = addShunt(addSeries(Zr, a), b);
+  else Zr = addSeries(addShunt(Zr, a), b);
+  const swr = swrZ(Zr.re, Zr.im);
+  expect(`L-network f=${f} R=${R} X=${X}`, swr < 1.01, 'SWR ' + swr.toFixed(4) + ' ' + s1 + ' / ' + ln.read('Step 2'));
+  expect(`match no NaN f=${f} R=${R} X=${X}`, !/NaN|undefined/.test(ln.root.textContent + ser.root.textContent));
+}
+// 4. quarter-wave: compare to Z0^2/ZL
+for (const ZL of [5, 12.5, 50, 100, 200, 500]) for (const Zl of [10, 50, 75, 93, 160]) {
+  const w = render('qwt', { load: ZL, line: Zl });
+  expect(`qwt ${ZL} on ${Zl}`, Math.abs(parseFloat(w.read('Zin with this line')) - Zl * Zl / ZL) < 0.006, w.read('Zin with this line'));
+}
+// 5. sweep crossings: compare interpolated crossings with bisection on the same model
+{
+  for (const [f0, r0, sh, lim] of [[14.2, 45, 1, 2], [14.15, 30, 2, 2], [14.25, 60, 0.5, 1.5], [14.2, 45, 4, 3], [14.33, 45, 1, 2], [14.0, 12.5, 1, 2]]) {
+    const w = render('sweep', { f0: f0, r0: r0, sharpness: sh, limit: lim });
+    const Zat = f => { const b = M.sweepBase((f - f0) * sh); return M.cx(Math.max(0.05, b.re * r0 / 45), b.im); };
+    const s = f => { const z = Zat(f); return swrZ(z.re, z.im); };
+    // find min on fine grid
+    let fm = 14, sm = Infinity; for (let f = 14; f <= 14.35; f += 0.00001) { const v = s(f); if (v < sm) { sm = v; fm = f; } }
+    const bis = (a, b) => { for (let i = 0; i < 80; i++) { const m = (a + b) / 2; ((s(a) - lim) * (s(m) - lim) <= 0) ? (b = m) : (a = m); } return (a + b) / 2; };
+    const lo = s(14) >= lim && sm < lim ? bis(14, fm) : null;
+    const hi = s(14.35) >= lim && sm < lim ? bis(fm, 14.35) : null;
+    const tl = w.read('Lower crossing'), th = w.read('Upper crossing');
+    const okLo = lo === null ? !/MHz/.test(tl) : Math.abs(parseFloat(tl) - lo) < 0.0006;
+    const okHi = hi === null ? !/MHz/.test(th) : Math.abs(parseFloat(th) - hi) < 0.0006;
+    expect(`sweep crossings ${f0}/${r0}/${sh}/${lim}`, okLo && okHi, tl + ' ' + th + ' vs ' + lo + ' ' + hi);
+    if (lo && hi) {
+      const fl = w.root.textContent.match(/= ([\d.]+) − ([\d.]+) ≈/);
+      const errHz = fl ? Math.max(Math.abs(+fl[1] - hi), Math.abs(+fl[2] - lo)) * 1e6 : NaN;
+      expect(`sweep formula endpoints within 5 Hz ${f0}/${r0}/${sh}/${lim}`, errHz < 5, errHz.toFixed(1) + ' Hz');
+    }
+    expect(`sweep no NaN ${f0}`, !/NaN|undefined/.test(w.root.textContent));
+  }
+}
+// 6. length widget
+for (const [L, fo, ft, band] of [[5.1, 14.2, 14.074, '20m'], [5.1, 14.225, 14.074, '20m'], [10.2, 7.04, 7.15, '40m'], [40, 1.9, 1.84, '160m'], [1.4, 51, 50.313, '6m']]) {
+  const w = render('length', { length: L, fold: fo, ftarget: ft, band: band });
+  expect(`length ${L} ${fo}->${ft}`, Math.abs(parseFloat(w.read('Estimated Lnew')) - L * fo / ft) < 0.0006, w.read('Estimated Lnew'));
+}
+// 7. SWR widget power split
+for (const swr of [1, 1.2, 1.5, 2, 3, 5, 10, 20]) for (const p of [1, 100, 1500]) {
+  const w = render('swr', { swr: swr, power: p });
+  const m = (swr - 1) / (swr + 1);
+  expect(`swr ${swr} @${p}`, Math.abs(parseFloat(w.read('Reflected power')) - p * m * m) < 0.006 && Math.abs(parseFloat(w.read('Accepted power')) - p * (1 - m * m)) < 0.006, w.read('Reflected power'));
+}
+console.log('independent recheck: ' + checks + ' checks');
 
 console.log(fails ? fails + ' FAILED' : 'all passed');
 process.exit(fails ? 1 : 0);
