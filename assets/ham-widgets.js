@@ -90,14 +90,16 @@
   function henryTxt(h) {
     if (!isFinite(h)) { return INF; }
     var uh = h * 1e6;
-    return uh < 0.1 ? tr(uh * 1000, 1) + ' nH' : tr(uh, 3) + ' \u00b5H';
+    return uh < 0.1 ? sig(uh * 1000) + ' nH' : sig(uh) + ' \u00b5H';
   }
   function faradTxt(f) {
     if (!isFinite(f)) { return INF; }
     var pf = f * 1e12;
-    if (pf >= 10000) { return tr(pf / 1e6, 4) + ' \u00b5F'; }
-    return (pf >= 100 ? tr(pf, 0) : tr(pf, 1)) + ' pF';
+    if (pf >= 10000) { return sig(pf / 1e6) + ' \u00b5F'; }
+    return sig(pf) + ' pF';
   }
+  // Retain enough significant figures for high-Q matching calculations.
+  function sig(v) { return String(+v.toPrecision(6)); }
   function cfgNum(v, d) {
     var n = parseFloat(v);
     return isFinite(n) ? n : d;
@@ -214,8 +216,10 @@
       display: function (v) {
         if (!isFinite(v)) { box.value = ''; box.placeholder = INF; range.value = v > 0 ? max : min; return; }
         box.placeholder = '';
-        value = clamp(v);
-        show(value);
+        // The numeric readout is the true value; only the range thumb is bounded.
+        value = v;
+        range.value = clamp(v);
+        showBox(v);
       },
       setRange: function (lo, hi, step) {
         min = lo; max = hi;
@@ -629,8 +633,8 @@
       ro.set('refl', fx(refl * 100, 2) + '%');
       ro.set('ml', dbTxt(ml));
 
-      var near0 = Math.abs(X) < 0.25;
-      var near50 = Math.abs(R - Z0) < 0.25;
+      var near0 = X === 0;
+      var near50 = R === Z0;
       if (R === 0 && near0) {
         ui.note('Ideal short circuit: left edge of the chart, |\u0393| = 1.', 'warn');
       } else if (near0 && near50) {
@@ -639,6 +643,8 @@
         ui.note('Resonant (X = 0) but mismatched: R = ' + tr(R) + ' \u03a9 gives ' + swrTxt(swr) + '. Look at resistance and matching, not element length.', 'warn');
       } else if (near50) {
         ui.note('R is exactly 50 \u03a9 but X \u2260 0, so it is not a match. Cancel the reactance to reach the center.', 'warn');
+      } else if (R === 0) {
+        ui.note('Purely reactive load: all incident power is reflected in the ideal model.', 'warn');
       } else if (X > 0) {
         ui.note('Inductive (+jX), upper half. Near the fundamental resonance of a quarter-wave vertical this usually means the element is electrically too long.', 'blue');
       } else {
@@ -652,6 +658,7 @@
         'Return loss = ' + MINUS + '20 log_{10}(|\u0393|) = ' + MINUS + '20 log_{10}(' + fx(m, 3) + ') = ' + dbTxt(rl)
       ]);
     }
+    st.R = sR.get(); st.X = sX.get();
     update();
   };
 
@@ -668,11 +675,14 @@
     var bar = sv('svg', { viewBox: '0 0 400 96', 'class': 'hamw-bar', role: 'img', 'aria-label': 'Accepted and reflected power' });
     barHolder.appendChild(bar);
 
-    var sS = slider({ label: 'SWR', unit: ':1', fixed: true, min: 1, max: 10, step: 0.01, value: st.swr, onInput: function (v) { st.swr = v; syncRL(); update(); } });
-    var sRL = slider({ label: 'Return loss', unit: 'dB', min: 0.9, max: 50, step: 0.01, value: 9.54, onInput: function (v) {
+    var maxSWR = 20;
+    var minRL = -20 * log10((maxSWR - 1) / (maxSWR + 1));
+    var sS = slider({ label: 'SWR', unit: ':1', min: 1, max: maxSWR, step: 0.01, decimals: 6, value: st.swr, onInput: function (v) { st.swr = v; syncRL(); update(); } });
+    var sRL = slider({ label: 'Return loss', unit: 'dB', min: minRL, max: 100, step: 0.01, decimals: 3, value: 9.54, onInput: function (v) {
       var m = Math.pow(10, -v / 20);
-      st.swr = Math.min(10, swrOf(m));
+      st.swr = Math.min(maxSWR, swrOf(m));
       sS.set(st.swr);
+      syncRL();
       update();
     } });
     var sP = slider({ label: 'Incident power', unit: 'W', min: 1, max: 1500, step: 1, value: st.p, decimals: 0, onInput: function (v) { st.p = v; update(); } });
@@ -733,16 +743,17 @@
       ro.set('refl', tr(st.p * frac, 2) + ' W');
       ro.set('acc', tr(st.p * (1 - frac), 2) + ' W');
       ro.set('ml', dbTxt(ml));
-      ui.note(swr <= 1.0001 ? 'A perfect match reflects nothing.' :
+      ui.note(swr === 1 ? 'A perfect match reflects nothing.' :
         'At ' + swrTxt(swr) + ' the line reflects ' + fx(frac * 100, 2) + '% of the incident power' +
         (Math.abs(swr - 2) < 0.005 ? ', not half.' : '.'));
       ui.formulas([
-        '|\u0393| = (SWR ' + MINUS + ' 1) / (SWR + 1) = (' + fx(swr, 2) + ' ' + MINUS + ' 1) / (' + fx(swr, 2) + ' + 1) = ' + fx(m, 4),
+        '|\u0393| = (SWR ' + MINUS + ' 1) / (SWR + 1) = (' + tr(swr, 6) + ' ' + MINUS + ' 1) / (' + tr(swr, 6) + ' + 1) = ' + fx(m, 4),
         'P_{reflected} = P_{incident} \u00d7 |\u0393|^{2} = ' + tr(st.p, 0) + ' W \u00d7 ' + fx(frac, 4) + ' = ' + tr(st.p * frac, 2) + ' W',
         'Return loss = ' + MINUS + '20 log_{10}(|\u0393|) = ' + dbTxt(rl) + '   (S11 = ' + dbTxt(m > 0 ? 20 * log10(m) : -Infinity) + ')',
         'Mismatch loss = ' + MINUS + '10 log_{10}(1 ' + MINUS + ' |\u0393|^{2}) = ' + dbTxt(ml, 3)
       ]);
     }
+    st.swr = sS.get(); st.p = sP.get();
     syncRL();
     update();
   };
@@ -752,7 +763,7 @@
   /* ------------------------------------------------------------------ */
   W.length = function (root, cfg) {
     var band = bandOf(cfg.band) || BANDS[4];
-    var st = { L: cfgNum(cfg.length, 5.10), fo: cfgNum(cfg.fold, 14.200), ft: cfgNum(cfg.ftarget, band[3]) };
+    var st = { L: cfgNum(cfg.length, 5.10), fo: cfgNum(cfg.fold, band[0] === '20m' ? 14.200 : +((band[1] + band[2]) / 2).toFixed(3)), ft: cfgNum(cfg.ftarget, band[3]) };
     var ui = card(root, cfg.title || 'Element length estimate',
       'Enter the measured resonance and the frequency you want. The estimate assumes a conventional quarter-wave vertical near its fundamental resonance.');
     var pic = sv('svg', { viewBox: '0 0 400 288', 'class': 'hamw-elem', role: 'img', 'aria-label': 'Element length before and after' });
@@ -850,6 +861,7 @@
         'Treat this as a starting estimate: adjust in small steps and remeasure.'
       ]);
     }
+    st.L = sL.get(); st.fo = sFo.get(); st.ft = sFt.get();
     update();
   };
 
@@ -1025,7 +1037,7 @@
       ro.set('hi', hi === null ? (pts[iMin].s < L ? 'above 14.350' : '\u2014') : hi.toFixed(3) + ' MHz');
       if (lo !== null && hi !== null) {
         ro.set('bw', tr((hi - lo) * 1000, 0) + ' kHz');
-        ui.formulas(['BW = f_{upper} ' + MINUS + ' f_{lower} = ' + hi.toFixed(3) + ' ' + MINUS + ' ' + lo.toFixed(3) + ' = ' + (hi - lo).toFixed(3) + ' MHz (' + tr((hi - lo) * 1000, 0) + ' kHz)']);
+        ui.formulas(['BW = f_{upper} ' + MINUS + ' f_{lower} = ' + hi.toFixed(6) + ' ' + MINUS + ' ' + lo.toFixed(6) + ' \u2248 ' + (hi - lo).toFixed(6) + ' MHz (' + tr((hi - lo) * 1000, 0) + ' kHz)']);
       } else {
         ro.set('bw', pts[iMin].s < L ? 'a crossing is outside the sweep' : 'never below ' + L + ':1');
         ui.formulas(['BW = f_{upper} ' + MINUS + ' f_{lower}: needs both ' + L + ':1 crossings inside the sweep.']);
@@ -1039,6 +1051,8 @@
         ui.note('The trace runs from the capacitive lower half, through resonance, into the inductive upper half.', '');
       }
     }
+    st.f0 = sF0.get(); st.r0 = sR0.get(); st.sharp = sSh.get(); st.mk = sMk.get();
+    st.limit = [1.5, 2, 3].indexOf(st.limit) >= 0 ? st.limit : 2; selLim.set(String(st.limit));
     update();
   };
 
@@ -1084,6 +1098,8 @@
     ui.panel.appendChild(ro.el);
 
     function update() {
+      // A zero-length cable cannot have distributed attenuation.
+      if (st.len === 0 && st.A !== 0) { st.A = 0; sA.set(0); }
       var ZL = cx(st.R, st.X);
       var GL = gammaOf(ZL);
       var mL = cabs(GL);
@@ -1143,7 +1159,7 @@
       }
       var lines = [
         '\u03bb_{coax} = 299.792458 \u00d7 VF / f_{MHz} = 299.792458 \u00d7 ' + tr(st.vf, 3) + ' / ' + tr(st.f, 3) + ' = ' + tr(lam, 2) + ' m',
-        '\u0393_{in} = \u0393_{L} e^{' + MINUS + 'j2\u03b2l}, \u03b2l = 360\u00b0 \u00d7 ' + tr(st.len, 4) + ' = ' + tr(bl, 1) + '\u00b0, so the point turns ' + tr(2 * bl, 1) + '\u00b0'
+        '\u0393_{in} = \u0393_{L} \u00d7 10^{' + MINUS + 'A/10} e^{' + MINUS + 'j2\u03b2l}, \u03b2l = 360\u00b0 \u00d7 ' + tr(st.len, 4) + ' = ' + tr(bl, 1) + '\u00b0, so the point turns ' + tr(2 * bl, 1) + '\u00b0'
       ];
       if (st.A > 0) {
         lines.push('|\u0393_{in}| = |\u0393_{L}| \u00d7 10^{' + MINUS + 'A/10} = ' + fx(mL, 3) + ' \u00d7 10^{' + MINUS + tr(st.A, 2) + '/10} = ' + fx(mIn, 3));
@@ -1153,6 +1169,7 @@
       }
       ui.formulas(lines);
     }
+    st.R = sR.get(); st.X = sX.get(); st.len = sLen.get(); st.A = sA.get(); st.f = sF.get(); st.vf = sVF.get();
     update();
   };
 
@@ -1242,7 +1259,7 @@
       var mid = null;
       var res;
 
-      if (mode === 'series' || Math.abs(R - Z0) < 0.01) {
+      if (mode === 'series' || R === Z0) {
         var Xs = -X;
         var part = partFor(Xs, f);
         res = cx(R, 0);
@@ -1258,7 +1275,7 @@
           lines.push('X_{C} = ' + MINUS + '1 / (2\u03c0fC), so C = 1 / (2\u03c0f|X|) = 1 / (2\u03c0 \u00d7 ' + tr(f, 3) + ' MHz \u00d7 ' + tr(-Xs, 2) + ') = ' + faradTxt(1 / (w * -Xs)));
         }
         lines.push('(' + zs(ZL) + ') + j(' + tr(Xs, 2) + ') = ' + zs(res) + ' \u03a9');
-        if (Math.abs(R - Z0) >= 0.01) {
+        if (R !== Z0) {
           ui.note('Canceling reactance does not fix the resistance mismatch: ' + tr(R) + ' + j0 \u03a9 is still ' + swrTxt(swrOf(cabs(gammaOf(res)))) + '. Try the L-network.', 'warn');
         } else {
           ui.note('A series part moves the point along its constant-resistance circle to the center.', 'good');
@@ -1310,9 +1327,10 @@
       chart.setLabel('Matching path from ' + zs(ZL) + ' ohms');
       ro.set('res', zs(res) + ' \u03a9');
       ro.set('after', swrTxt(swrOf(cabs(gammaOf(res)))));
-      lines.push('Ideal values; component quality, ratings and parasitics matter.');
+      lines.push('SWR after is the ideal unrounded result. Component tolerance, rounding, ratings and parasitics matter; remeasure the assembled network.');
       ui.formulas(lines);
     }
+    st.R = sR.get(); st.X = sX.get(); st.f = sF.get();
     update();
   };
 
@@ -1325,7 +1343,7 @@
       'A quarter wave of line turns a resistive load into (line impedance)\u00b2 \u00f7 (load) at its input. Pick the line to land on 50 \u03a9.');
     var chart = new SmithChart(ui.figs, { label: 'Quarter-wave transformation' });
     var sL = slider({ label: 'Load Z_{L} (resistive)', unit: '\u03a9', min: 5, max: 500, step: 0.5, value: st.ZL, onInput: function (v) { st.ZL = v; update(); } });
-    var sZ = slider({ label: 'Line impedance Z_{0}', unit: '\u03a9', min: 10, max: 150, step: 0.01, value: st.Zl, onInput: function (v) { st.Zl = v; update(); } });
+    var sZ = slider({ label: 'Line impedance Z_{0}', unit: '\u03a9', min: 10, max: 160, step: 0.01, value: st.Zl, onInput: function (v) { st.Zl = v; update(); } });
     ui.panel.appendChild(sL.el);
     ui.panel.appendChild(sZ.el);
     ui.panel.appendChild(chips('Line:', [50, 75, 93].map(function (z) {
@@ -1373,6 +1391,7 @@
         'Z_{in} = Z_{0}^{2} / Z_{L} = ' + tr(Zl, 2) + '^{2} / ' + tr(ZL, 2) + ' = ' + tr(Zin, 2) + ' \u03a9'
       ]);
     }
+    st.ZL = sL.get(); st.Zl = sZ.get();
     update();
   };
 
