@@ -75,6 +75,17 @@ Every widget also takes `title="..."` to replace its heading.
 | `match` | `mode` (`series` or `lnet`), `freq` (MHz), `r`, `x` |
 | `qwt` | `load`, `line` (ohms) |
 
+## Matches what a NanoVNA shows
+
+The widgets use the same conventions as the NanoVNA firmware (edy555 and DiSlord's NanoVNA-D) and NanoVNA Saver, checked against their source code:
+
+- **Reference impedance:** 50 Ω, Γ = (Z − 50) / (Z + 50), and Z = 50 × (1 + Γ) / (1 − Γ) for the R + jX readout.
+- **Smith chart:** short at the left, open at the right, inductive (+jX) in the upper half.
+- **Phase:** −180° to +180°, measured the same way as the NanoVNA's PHASE trace and Z phase.
+- **SWR:** (1 + |Γ|) / (1 − |Γ|). NanoVNA-D shows SWR above about 199:1 as ∞, and the impedance explorer flags those cases.
+- **S11 and return loss:** S11 log magnitude (the NanoVNA's LOGMAG trace) is negative, and return loss is the same number made positive, as in NI3N's article. NanoVNA Saver labels that number "return loss" and shows it negative unless its Display settings are set to Positive.
+- **L and C:** the matching widget shows the load the way the NanoVNA's R + L/C marker does: L = X / 2πf for +jX, C = −1 / (2πf X) for −jX.
+
 ## How it's built
 
 - No build step and no outside libraries: one script (`assets/ham-widgets.js`), one stylesheet and a small block-editor script. Charts are SVG, so they stay sharp and scale to phones.
@@ -84,7 +95,7 @@ Every widget also takes `title="..."` to replace its heading.
 
 ## Development
 
-- `node tests/math.test.js` checks the widget math against every worked number in the article.
+- `node tests/math.test.js` checks the widget math against every worked number in the article, then checks each widget's displayed results against independent formulas (lossy-line tanh formula, rebuilt matching networks, bisection for sweep crossings) across edge cases such as shorts, opens, R = 0 and very high SWR.
 - `docker compose up -d` starts a local WordPress at http://localhost:8080 with this folder as the plugin.
 - Pushing to `main` publishes a dated release zip (such as `2026.12.22`, then `2026.12.22.2`). Pull requests get a test zip on the workflow run instead.
 - Pushing changes to `assets/` or `docs/demo/` to `main` updates the [live demo](https://pastorhudson.github.io/ham-widgets/) on GitHub Pages. The page is `docs/demo/index.html`, and it loads the plugin's own `assets/` files, so the demo is always the shipped code. Re-record the README animations with any headless browser if the widgets change.

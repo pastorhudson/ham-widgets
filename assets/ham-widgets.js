@@ -512,7 +512,12 @@
   };
   LineChart.prototype.hline = function (y, color, dash, label) {
     sv('line', { x1: this.m.l, x2: this.W - this.m.r, y1: this.sy(y), y2: this.sy(y), stroke: color, 'stroke-width': 1.3, 'stroke-dasharray': dash || null }, this.data);
-    if (label) { haloText(this.top, this.W - this.m.r - 3, this.sy(y) - 4, label, color, 'end', 10, 600); }
+    if (!label) { return; }
+    // A value above the scale keeps its label at the top edge, marked with an arrow.
+    var over = y > this.ymax;
+    var under = y < this.ymin;
+    var ly = over ? this.m.t + 11 : under ? this.H - this.m.b - 4 : this.sy(y) - 4;
+    haloText(this.top, this.W - this.m.r - 3, ly, (over ? '\u2191 ' : under ? '\u2193 ' : '') + label, color, 'end', 10, 600);
   };
   LineChart.prototype.vline = function (x, color, dash, label, labelY) {
     if (x < this.xmin || x > this.xmax) { return; }
@@ -627,7 +632,8 @@
       ro.set('z', zs(zn, 3));
       ro.set('polar', tr(Math.sqrt(R * R + X * X), 2) + ' \u03a9 \u2220 ' + degTxt(Math.atan2(X, R)));
       ro.set('g', gammaTxt(G));
-      ro.set('swr', swrTxt(swr));
+      // NanoVNA-D firmware shows SWR as infinity once |Γ| passes 0.99 (about 199:1).
+      ro.set('swr', swrTxt(swr) + (isFinite(swr) && m > 0.99 ? ' (\u221e on NanoVNA-D)' : ''));
       ro.set('rl', dbTxt(rl));
       ro.set('s11', dbTxt(m > 0 ? 20 * log10(m) : -Infinity));
       ro.set('refl', fx(refl * 100, 2) + '%');
@@ -750,7 +756,8 @@
         '|\u0393| = (SWR ' + MINUS + ' 1) / (SWR + 1) = (' + tr(swr, 6) + ' ' + MINUS + ' 1) / (' + tr(swr, 6) + ' + 1) = ' + fx(m, 4),
         'P_{reflected} = P_{incident} \u00d7 |\u0393|^{2} = ' + tr(st.p, 0) + ' W \u00d7 ' + fx(frac, 4) + ' = ' + tr(st.p * frac, 2) + ' W',
         'Return loss = ' + MINUS + '20 log_{10}(|\u0393|) = ' + dbTxt(rl) + '   (S11 = ' + dbTxt(m > 0 ? 20 * log10(m) : -Infinity) + ')',
-        'Mismatch loss = ' + MINUS + '10 log_{10}(1 ' + MINUS + ' |\u0393|^{2}) = ' + dbTxt(ml, 3)
+        'Mismatch loss = ' + MINUS + '10 log_{10}(1 ' + MINUS + ' |\u0393|^{2}) = ' + dbTxt(ml, 3),
+        'On the NanoVNA, LOGMAG shows S11 = ' + dbTxt(m > 0 ? 20 * log10(m) : -Infinity) + '. NanoVNA Saver labels the same number \u201creturn loss\u201d and shows it negative unless Display settings are set to Positive.'
       ]);
     }
     st.swr = sS.get(); st.p = sP.get();
@@ -1098,12 +1105,13 @@
     ui.panel.appendChild(ro.el);
 
     function update() {
-      // A zero-length cable cannot have distributed attenuation.
-      if (st.len === 0 && st.A !== 0) { st.A = 0; sA.set(0); }
+      // A zero-length cable has no attenuation. Keep the reader's loss setting
+      // for when they lengthen the line again, but don't apply it now.
+      var A = st.len > 0 ? st.A : 0;
       var ZL = cx(st.R, st.X);
       var GL = gammaOf(ZL);
       var mL = cabs(GL);
-      var att = Math.pow(10, -st.A / 10);
+      var att = Math.pow(10, -A / 10);
       var steps = Math.max(2, Math.round(st.len * 240));
       var pts = [];
       var i;
@@ -1122,7 +1130,7 @@
 
       chart.clear();
       chart.gCircle(mL, COL.red, '5 4', 1.4);
-      if (st.A > 0) { chart.gCircle(mIn, COL.teal, '2 3', 1.3); }
+      if (A > 0) { chart.gCircle(mIn, COL.teal, '2 3', 1.3); }
       chart.dot(cx(0, 0), COL.teal, null, { r: 3 });
       chart.path(pts, COL.purple, 2.6, null, st.len > 0.004);
       chart.dot(GL, COL.red, 'Load ' + zs(ZL, 1), { dx: 10, dy: 18 });
@@ -1139,7 +1147,7 @@
       }
       lossChart.line(lp, COL.teal, 2.4);
       lossChart.hline(Math.min(swrL, 50), COL.red, '5 4', 'At load ' + swrTxt(swrL));
-      lossChart.dot(st.A, Math.min(swrS, 50), COL.teal, 'Shack ' + swrTxt(swrS), st.A > 6 ? 'end' : 'start');
+      lossChart.dot(A, Math.min(swrS, 50), COL.teal, 'Shack ' + swrTxt(swrS), A > 6 ? 'end' : 'start');
 
       ro.set('zin', zs(Zin) + ' \u03a9');
       ro.set('zl', zs(ZL) + ' \u03a9');
@@ -1150,7 +1158,9 @@
       ro.set('lam', tr(lam, 2) + ' m');
       ro.set('qh', tr(lam / 4, 2) + ' m / ' + tr(lam / 2, 2) + ' m');
 
-      if (st.A > 0 && mL > 0.001) {
+      if (st.len === 0 && st.A > 0) {
+        ui.note('With no line length there is no cable, so the ' + tr(st.A, 2) + ' dB loss setting has no effect yet.', '');
+      } else if (A > 0 && mL > 0.001) {
         ui.note('Loss makes the shack SWR (' + swrTxt(swrS) + ') look better than the load SWR (' + swrTxt(swrL) + ') without improving the antenna.', 'warn');
       } else if (mL < 0.001) {
         ui.note('A matched load stays at the center whatever the line length.', 'good');
@@ -1161,8 +1171,8 @@
         '\u03bb_{coax} = 299.792458 \u00d7 VF / f_{MHz} = 299.792458 \u00d7 ' + tr(st.vf, 3) + ' / ' + tr(st.f, 3) + ' = ' + tr(lam, 2) + ' m',
         '\u0393_{in} = \u0393_{L} \u00d7 10^{' + MINUS + 'A/10} e^{' + MINUS + 'j2\u03b2l}, \u03b2l = 360\u00b0 \u00d7 ' + tr(st.len, 4) + ' = ' + tr(bl, 1) + '\u00b0, so the point turns ' + tr(2 * bl, 1) + '\u00b0'
       ];
-      if (st.A > 0) {
-        lines.push('|\u0393_{in}| = |\u0393_{L}| \u00d7 10^{' + MINUS + 'A/10} = ' + fx(mL, 3) + ' \u00d7 10^{' + MINUS + tr(st.A, 2) + '/10} = ' + fx(mIn, 3));
+      if (A > 0) {
+        lines.push('|\u0393_{in}| = |\u0393_{L}| \u00d7 10^{' + MINUS + 'A/10} = ' + fx(mL, 3) + ' \u00d7 10^{' + MINUS + tr(A, 2) + '/10} = ' + fx(mIn, 3));
       } else {
         var tanTxt = Math.abs(Math.cos(2 * Math.PI * st.len)) < 1e-6 ? INF : fx(Math.tan(2 * Math.PI * st.len), 3);
         lines.push('Z_{in} = Z_{0} \u00d7 (Z_{L} + jZ_{0} tan \u03b2l) / (Z_{0} + jZ_{L} tan \u03b2l), tan \u03b2l = ' + tanTxt + ', Z_{in} = ' + zs(Zin) + ' \u03a9');
@@ -1224,6 +1234,7 @@
       { key: 'a', label: 'Step 1', wide: true },
       { key: 'b', label: 'Step 2', wide: true },
       { key: 'mid', label: 'After step 1', wide: true },
+      { key: 'vna', label: 'Load on a NanoVNA R + L/C marker', wide: true },
       { key: 'res', label: 'Result' },
       { key: 'before', label: 'SWR before' },
       { key: 'after', label: 'SWR after' }
@@ -1255,6 +1266,8 @@
       chart.rCircle(1, COL.grid, 1);
       chart.dot(gammaOf(ZL), COL.red, 'Load ' + zs(ZL, 1), { dx: 10, dy: 18 });
       ro.set('before', swrTxt(swrBefore));
+      // The NanoVNA marker shows the load's own equivalent part: L = X/\u03c9 for X \u2265 0, C = \u22121/(\u03c9X) for X < 0.
+      ro.set('vna', tr(R, 3) + ' \u03a9, ' + (X < 0 ? faradTxt(-1 / (w * X)) : (X === 0 ? '0 H' : henryTxt(X / w))));
       var lines = [];
       var mid = null;
       var res;
