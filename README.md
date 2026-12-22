@@ -4,7 +4,9 @@ Interactive ham radio widgets for WordPress's block editor. Each widget is a whi
 
 The first set goes with NI3N's article [Understanding the Smith Chart: A Practical NanoVNA Guide for Amateur Radio](https://ni3n.net/2026/12/21/understanding-the-smith-chart-nanovna-guide/). The widgets use the article's notation, and their starting values reproduce its worked examples (75 + j25 Ω normalizing to 1.5 + j0.5, 2:1 reflecting 11.11%, the 5.10 m element growing 4.57 cm, the ⅛ λ coax giving 40 + j30 Ω, the 0.283 µH and 226 pF L-network, and so on).
 
-![Impedance explorer](docs/screenshots/explorer.png)
+**[Try the widgets live](https://pastorhudson.github.io/ham-widgets/)**: every slider works, no WordPress needed.
+
+![Impedance explorer: dragging the reactance and resistance sliders moves the point around the Smith chart](docs/previews/explorer.gif)
 
 ## The widgets
 
@@ -18,7 +20,29 @@ The first set goes with NI3N's article [Understanding the Smith Chart: A Practic
 | `match` Matching components | 8 | Frequency, load R and X; "Cancel reactance" or "L-network to 50 Ω". Gives part values and draws the path on the chart. |
 | `qwt` Quarter-wave transformer | 7, 8 | Load and line impedance. Z_t = √(Z_S × Z_L) and Z_in = Z_0² / Z_L. |
 
-More screenshots: [length](docs/screenshots/length.png), [SWR](docs/screenshots/swr.png), [sweep](docs/screenshots/sweep.png), [coax](docs/screenshots/coax.png), [matching](docs/screenshots/match.png), [quarter-wave](docs/screenshots/qwt.png), [on a phone](docs/screenshots/phone-explorer.png).
+## Previews
+
+Each animation is recorded from the real widget while a slider moves. To drag them yourself, open the [live demo](https://pastorhudson.github.io/ham-widgets/).
+
+### Element length estimate
+![Element length: moving the target frequency switches between lengthen and shorten](docs/previews/length.gif)
+
+### SWR, return loss and reflected power
+![SWR: raising the SWR grows the circle and the reflected power](docs/previews/swr.gif)
+
+### Reading a 20 m sweep
+![Sweep: moving resonance and sharpness reshapes the trace, the SWR curve and the bandwidth](docs/previews/sweep.gif)
+
+### Coax rotation and loss
+![Coax: lengthening the line turns the point clockwise; adding loss pulls it toward the center](docs/previews/coax.gif)
+
+### Matching components
+![Matching: changing the load resistance redesigns the L-network](docs/previews/match.gif)
+
+### Quarter-wave transformer
+![Quarter-wave: changing the line impedance moves the input impedance](docs/previews/qwt.gif)
+
+It also fits phones: [phone screenshot](docs/screenshots/phone-explorer.png).
 
 ## Install (for the site owner)
 
@@ -63,3 +87,4 @@ Every widget also takes `title="..."` to replace its heading.
 - `node tests/math.test.js` checks the widget math against every worked number in the article.
 - `docker compose up -d` starts a local WordPress at http://localhost:8080 with this folder as the plugin.
 - Pushing to `main` publishes a dated release zip (such as `2026.12.22`, then `2026.12.22.2`). Pull requests get a test zip on the workflow run instead.
+- Pushing changes to `assets/` or `docs/demo/` to `main` updates the [live demo](https://pastorhudson.github.io/ham-widgets/) on GitHub Pages. The page is `docs/demo/index.html`, and it loads the plugin's own `assets/` files, so the demo is always the shipped code. Re-record the README animations with any headless browser if the widgets change.
