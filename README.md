@@ -8,6 +8,8 @@ The first set goes with NI3N's article [Understanding the Smith Chart: A Practic
 
 ![Impedance explorer: dragging the reactance and resistance sliders moves the point around the Smith chart](docs/previews/explorer.gif)
 
+> **Disclaimer:** these widgets are for learning. The math is real, but don't rely on the results for your station: confirm with your own measurements. Every operator is responsible for their own equipment and how they operate it. Each widget shows this note under its formulas.
+
 ## The widgets
 
 | Widget | Article section | What readers can slide |

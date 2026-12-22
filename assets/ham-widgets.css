@@ -250,6 +250,15 @@
   font-variant-numeric: tabular-nums;
 }
 .hamw.hamw .hamw-fline { overflow-wrap: anywhere; }
+.hamw.hamw .hamw-disclaimer {
+  margin: 10px 0 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  font-style: italic;
+  line-height: 1.4;
+  color: #5d7380;
+}
 .hamw.hamw sub,
 .hamw.hamw sup { font-size: 0.72em; line-height: 0; position: relative; vertical-align: baseline; }
 .hamw.hamw sub { bottom: -0.25em; }

@@ -204,6 +204,12 @@ function render(widget, cfg = {}) {
   assertCase('SWR widget explains NanoVNA Saver return loss sign', s.root.textContent.includes('NanoVNA Saver labels the same number'));
 }
 
+// Every widget carries the disclaimer (Ron, Dec 22).
+for (const wid of ['explorer', 'swr', 'length', 'sweep', 'coax', 'match', 'qwt']) {
+  const w = render(wid);
+  assertCase('disclaimer on ' + wid, w.root.textContent.includes('responsible for your own equipment'));
+}
+
 // ===== Independent recheck (Dec 22) =====
 // Each widget's displayed numbers against independent formulas, including edge cases.
 const cadd = (a, b) => M.cx(a.re + b.re, a.im + b.im);

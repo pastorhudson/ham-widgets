@@ -11,6 +11,7 @@
   var Z0 = 50;
   var MINUS = '\u2212';
   var INF = '\u221e';
+  var DISCLAIMER = 'For learning only. The math is real, but don\u2019t rely on these results for your station: confirm with your own measurements. You are responsible for your own equipment and how you operate it.';
   var COL = {
     navy: '#1b3a4b',
     blue: '#2a6db5',
@@ -309,6 +310,7 @@
     root.appendChild(h('div', { cls: 'hamw-body' }, [figs, panel]));
     root.appendChild(note);
     root.appendChild(formulas);
+    root.appendChild(h('p', { cls: 'hamw-disclaimer', text: DISCLAIMER }));
     return {
       figs: figs,
       panel: panel,
